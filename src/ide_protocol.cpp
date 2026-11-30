@@ -298,7 +298,8 @@ void ide_protocol_poll()
         }
         else
         {
-            if (evt != g_last_event || (millis() - g_last_event_time) > 5000)
+            if (evt != g_last_event || (millis() - g_last_event_time) > 5000
+                || evt == IDE_EVENT_HWRST || evt == IDE_EVENT_SWRST)
             {
                 switch(evt)
                 {
@@ -328,12 +329,13 @@ void ide_protocol_poll()
                 if (platform_is_dasp_on_boot())
                 {
                     // keep DASP asserted from device 1 boot dip switches
-                    ide_phy_set_signals(IDE_SIGNAL_DASP);
+                    g_ide_signals = IDE_SIGNAL_DASP;
                 }
                 else
                 {
-                    ide_phy_set_signals(0); // Release DASP and PDIAG
+                    g_ide_signals = 0; // Release DASP and PDIAG
                 }
+                ide_phy_set_signals(g_ide_signals);
 
                 g_last_reset_time = millis();
                 g_last_reset_event = evt;
