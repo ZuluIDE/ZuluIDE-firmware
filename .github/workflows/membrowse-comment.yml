@@ -13,6 +13,7 @@ jobs:
     # (e.g. draft PRs, where nothing is built or uploaded, so the summary lookup
     # would 404 on a commit with no report).
     if: >
+      github.event.repository.private == false &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.conclusion != 'skipped'
