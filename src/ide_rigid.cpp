@@ -75,8 +75,12 @@ void IDERigidDevice::initialize(int devidx)
 
     memset(&m_devinfo, 0, sizeof(m_devinfo));
     memset(&m_ata_state, 0, sizeof(m_ata_state));
-    m_ata_state.mwdma_mode = -1; // UDMA mode 0 is enabled until hardware reset
+    // No DMA mode at power on, as after hardware reset, until the host selects one with SET FEATURES
+    // or the force_dma_mode setting enables one
+    m_ata_state.udma_mode = -1;
+    m_ata_state.mwdma_mode = -1;
     m_ata_state.swdma_mode = -1;
+    apply_force_dma_mode(m_ata_state.udma_mode, m_ata_state.mwdma_mode, m_ata_state.swdma_mode);
     memset(&m_removable, 0, sizeof(m_removable));
     m_devinfo.bytes_per_sector = 512;
     m_devinfo.seek_delay_ms = ini_getl("IDE", "seek_delay", 1, CONFIGFILE);
@@ -1081,10 +1085,11 @@ void IDERigidDevice::handle_event(ide_event_t evt)
     {
         if (evt == IDE_EVENT_HWRST)
         {
-            // Hardware reset disables all DMA
+            // Hardware reset disables all DMA, unless the force_dma_mode setting enables a mode
             m_ata_state.udma_mode = -1;
             m_ata_state.mwdma_mode = -1;
             m_ata_state.swdma_mode = -1;
+            apply_force_dma_mode(m_ata_state.udma_mode, m_ata_state.mwdma_mode, m_ata_state.swdma_mode);
         }
         m_devinfo.seek_executed = false;
         set_device_signature(nullptr, 0, true);

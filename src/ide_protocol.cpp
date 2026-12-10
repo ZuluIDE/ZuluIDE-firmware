@@ -659,7 +659,79 @@ void IDEDevice::initialize(int devidx)
     m_devconfig.max_blocksize = std::min<int>(m_phy_caps.max_blocksize, m_devconfig.max_blocksize);
     m_devconfig.max_set_multiple = std::min(m_phy_caps.max_set_multiple, m_devconfig.max_set_multiple);
 
+    parse_force_dma_mode();
+
     m_devconfig.supports_iordy = true;
+}
+
+void IDEDevice::parse_force_dma_mode()
+{
+    m_devconfig.forced_udma_mode = -1;
+    m_devconfig.forced_mwdma_mode = -1;
+    m_devconfig.forced_swdma_mode = -1;
+    m_devconfig.force_dma_none = false;
+
+    char setting[16] = {0};
+    ini_gets("IDE", "force_dma_mode", "", setting, sizeof(setting), CONFIGFILE);
+    if (setting[0] == '\0') return;
+
+    if (strcasecmp(setting, "none") == 0)
+    {
+        m_devconfig.force_dma_none = true;
+        return;
+    }
+
+    static const struct {
+        const char *prefix;
+        const char *name;
+    } dma_types[3] = {
+        {"udma", "UDMA"},
+        {"mwdma", "Multiword DMA"},
+        {"swdma", "Single word DMA"},
+    };
+    int *forced_mode[3] = {&m_devconfig.forced_udma_mode, &m_devconfig.forced_mwdma_mode, &m_devconfig.forced_swdma_mode};
+    const int max_mode[3] = {m_devconfig.max_udma_mode, m_devconfig.max_mwdma_mode, m_devconfig.max_swdma_mode};
+
+    for (int i = 0; i < 3; i++)
+    {
+        size_t prefix_len = strlen(dma_types[i].prefix);
+        if (strncasecmp(setting, dma_types[i].prefix, prefix_len) != 0) continue;
+
+        const char *number = setting + prefix_len;
+        char *end = nullptr;
+        long mode = strtol(number, &end, 10);
+        if (end == number || *end != '\0' || mode < 0)
+        {
+            logmsg("ERROR: Invalid force_dma_mode = \"", setting, "\", expected none, udmaX, mwdmaX or swdmaX where X is the mode number, setting ignored");
+            return;
+        }
+
+        if (max_mode[i] < 0 || mode > max_mode[i])
+        {
+            logmsg("ERROR: force_dma_mode = \"", setting, "\" exceeds the max ", dma_types[i].name, " mode of ", max_mode[i],
+                   " (", max_mode[i] < 0 ? "disabled" : "check the max DMA settings", "), setting ignored");
+            return;
+        }
+
+        *forced_mode[i] = (int)mode;
+        return;
+    }
+
+    logmsg("ERROR: Invalid force_dma_mode = \"", setting, "\", expected none, udmaX, mwdmaX or swdmaX where X is the mode number, setting ignored");
+}
+
+bool IDEDevice::apply_force_dma_mode(int &udma_mode, int &mwdma_mode, int &swdma_mode)
+{
+    if (!m_devconfig.force_dma_none &&
+        m_devconfig.forced_udma_mode < 0 && m_devconfig.forced_mwdma_mode < 0 && m_devconfig.forced_swdma_mode < 0)
+        return false;
+
+    // For "none" all forced modes are -1, disabling DMA
+
+    udma_mode = m_devconfig.forced_udma_mode;
+    mwdma_mode = m_devconfig.forced_mwdma_mode;
+    swdma_mode = m_devconfig.forced_swdma_mode;
+    return true;
 }
 
 void IDEDevice::post_image_setup()
@@ -717,6 +789,15 @@ void IDEDevice::print_device_config()
     logmsg("-- Max Multiword DMA mode: ", m_devconfig.max_mwdma_mode, " (phy max ", m_phy_caps.max_mwdma_mode, ")");
     logmsg("-- Max Single word DMA mode: ", m_devconfig.max_swdma_mode, " (phy max ", m_phy_caps.max_swdma_mode, ")");
     logmsg("-- Max blocksize: ", m_devconfig.max_blocksize, " (phy max ", (int)m_phy_caps.max_blocksize, ")");
+
+    if (m_devconfig.force_dma_none)
+        logmsg("-- Forced DMA mode: none, until the host sets one with SET FEATURES");
+    else if (m_devconfig.forced_udma_mode >= 0)
+        logmsg("-- Forced DMA mode: UDMA mode ", m_devconfig.forced_udma_mode);
+    else if (m_devconfig.forced_mwdma_mode >= 0)
+        logmsg("-- Forced DMA mode: Multiword DMA mode ", m_devconfig.forced_mwdma_mode);
+    else if (m_devconfig.forced_swdma_mode >= 0)
+        logmsg("-- Forced DMA mode: Single word DMA mode ", m_devconfig.forced_swdma_mode);
 
     if (m_devconfig.ide_identify_gencfg)
         logmsg("-- ATA IDENTIFY General Configuration: ", (uint16_t) m_devconfig.ide_identify_gencfg);

@@ -60,9 +60,13 @@ void IDEATAPIDevice::initialize(int devidx)
     if (m_devinfo.removable && !m_removable.ignore_prevent_removal)
         logmsg("Respecting host preventing removal of media");
     memset(&m_atapi_state, 0, sizeof(m_atapi_state));
-    m_atapi_state.mwdma_mode = -1; // UDMA mode 0 is enabled until hardware reset
+    // No DMA mode at power on, as after hardware reset, until the host selects one with SET FEATURES
+    // or the force_dma_mode setting enables one. See the UDMA0 fallback in cmd_packet()
+    m_atapi_state.udma_mode = -1;
+    m_atapi_state.mwdma_mode = -1;
     m_atapi_state.swdma_mode = -1;
     IDEDevice::initialize(devidx);
+    apply_force_dma_mode(m_atapi_state.udma_mode, m_atapi_state.mwdma_mode, m_atapi_state.swdma_mode);
 }
 
 void IDEATAPIDevice::print_device_config()
@@ -126,10 +130,12 @@ void IDEATAPIDevice::handle_event(ide_event_t evt)
     {
         if (evt == IDE_EVENT_HWRST)
         {
-            // No DMA mode until host selects one, see the UDMA0 fallback in cmd_packet()
+            // No DMA mode until host selects one, see the UDMA0 fallback in cmd_packet(),
+            // unless the force_dma_mode setting enables one
             m_atapi_state.udma_mode = -1;
             m_atapi_state.mwdma_mode = -1;
             m_atapi_state.swdma_mode = -1;
+            apply_force_dma_mode(m_atapi_state.udma_mode, m_atapi_state.mwdma_mode, m_atapi_state.swdma_mode);
 
             m_atapi_state.unit_attention = true;
             m_atapi_state.unit_attention_sense_asc = ATAPI_ASC_RESET_OCCURRED;
@@ -378,7 +384,8 @@ bool IDEATAPIDevice::cmd_packet(ide_registers_t *regs)
         m_atapi_state.swdma_mode < 0)
     {
         // JM20337 uses UDMA without selecting a mode.
-        if (m_devconfig.max_udma_mode >= 0)
+        // force_dma_mode = none requires the host to select a DMA mode with SET FEATURES first.
+        if (m_devconfig.max_udma_mode >= 0 && !m_devconfig.force_dma_none)
         {
             dbgmsg("---- Host requested DMA transfer while DMA mode is not selected, enabling UDMA0!");
             m_atapi_state.udma_mode = 0;

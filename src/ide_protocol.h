@@ -137,6 +137,14 @@ protected:
         int max_udma_mode;
         int max_mwdma_mode;
         int max_swdma_mode;
+        // DMA mode from the force_dma_mode setting, active at power on and after hardware reset
+        // until SET FEATURES changes it. Only one of these is 0 or larger, all are -1 when not set.
+        int forced_udma_mode;
+        int forced_mwdma_mode;
+        int forced_swdma_mode;
+        // force_dma_mode = none: no DMA mode at power on, including the ATAPI UDMA0 fallback,
+        // until SET FEATURES selects one
+        bool force_dma_none;
         int max_pio_mode;
         int max_blocksize;
         uint8_t max_set_multiple;
@@ -165,6 +173,15 @@ protected:
     // and the active mode, and word 52 with the DMA timing mode of ATA-1.
     // Nothing is filled if max_mode is negative.
     void identify_swdma_modes(uint16_t *idf, int max_mode, int active_mode);
+
+    // Parse the force_dma_mode setting ("none", "udmaX", "mwdmaX" or "swdmaX") into m_devconfig.
+    // Must be called after the max DMA modes have been limited to the PHY capabilities.
+    void parse_force_dma_mode();
+
+    // If force_dma_mode is set, enable that DMA mode in the given device DMA mode state,
+    // disabling the other DMA modes, or disable all DMA modes for "none", and return true.
+    // Otherwise leave the state unchanged and return false.
+    bool apply_force_dma_mode(int &udma_mode, int &mwdma_mode, int &swdma_mode);
 
     void formatDriveInfoField(char *field, int fieldsize, bool align_right);
     void set_ident_strings(const char* default_model, const char* default_serial, const char* default_revision);
