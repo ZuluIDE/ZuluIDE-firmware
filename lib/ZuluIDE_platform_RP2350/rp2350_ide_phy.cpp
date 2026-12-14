@@ -248,6 +248,12 @@ void ide_phy_config(const ide_phy_config_t* config)
         dbgmsg("Enabled IOCS16 signaling");
     }
 
+    g_idecomm.early_write_address = config->early_write_address;
+    if (config->early_write_address)
+    {
+        logmsg("Register write address is sampled at start of DIOW- (early_write_address = 1)");
+    }
+
     // Only initialize registers once after boot, after that ide_protocol handles it.
     static bool regs_inited = false;
     phy_ide_registers_t phyregs = g_idecomm.phyregs;
