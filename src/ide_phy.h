@@ -63,6 +63,9 @@ struct ide_phy_config_t {
     // IOCS16 signaling for PIO data transfer implementation is not completely to spec on the V2
     // Not all systems care so this allows the user to disabled it, if the current implementation is an issue
     bool disable_iocs16;
+    // ZuluIDE V2: sample the register write address near the start of DIOW- instead of at its end,
+    // for hosts that release CS0-/CS1- together with DIOW- (e.g. jrIDE)
+    bool early_write_address;
 };
 
 // Reset the IDE phy

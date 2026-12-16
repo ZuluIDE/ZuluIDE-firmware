@@ -150,6 +150,12 @@ extern struct idecomm_t {
     // Data blocks are in the PIO data format, see IDECOMM_DATAFORMAT_PIO().
     // If set to -1, PIO data transfer is used.
     int swdma_mode;
+
+    // Sample the address pins (DA0..DA2, CS0-, CS1-) of register writes near the start of the
+    // DIOW- strobe instead of just before it ends. For hosts that release the chip selects
+    // together with DIOW-, e.g. the jrIDE PCjr controller on Data register writes.
+    // This config must be set before setting enable_idephy.
+    bool early_write_address;
 } g_idecomm;
 
 // Value of set_regs_seq for requests that must be applied regardless of the command sequence.
