@@ -44,3 +44,8 @@ bool platform_rebooted_into_msc();
 
 // Standard reboot should bypass auto MSC booting
 bool platform_rebooted_standard();
+
+// Clear the reboot request checked by the two functions above, so that it applies
+// only to the boot it was made for. The watchdog scratch register survives every
+// reset except power-on, so otherwise a later watchdog or debugger reset repeats it.
+void platform_clear_reboot_request();

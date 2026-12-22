@@ -1247,9 +1247,13 @@ void zuluide_init(void)
   if (check_mass_storage)
   {
     check_mass_storage = false;
-    if (!platform_rebooted_standard())
+    bool rebooted_standard = platform_rebooted_standard();
+    bool forced_msc = platform_rebooted_into_msc();
+    // The request is only for this boot. Without clearing it, exiting MSC mode and then
+    // any reset other than power-on (watchdog, debugger) would enter MSC mode again.
+    platform_clear_reboot_request();
+    if (!rebooted_standard)
     {
-      bool forced_msc = platform_rebooted_into_msc();
       if (forced_msc || ini_getbool("IDE", "enable_usb_mass_storage", false, CONFIGFILE))
       {
         // Enter MSC mode if forced by menu reboot or USB host is detected.
