@@ -167,7 +167,7 @@ size_t IDERemovable::atapi_get_mode_page(uint8_t page_ctrl, uint8_t page_idx, ui
     {
         buffer[0] = ATAPI_MODESENSE_CACHING;
         buffer[1] = 0x0A; // Page length
-        buffer[2] = 0x00; // Write cache off
+        buffer[2] = caching_mode_page_flags(page_ctrl); // WCE (write cache enable)
         buffer[3] = 0x00;
         buffer[4] = 0xFF;
         buffer[5] = 0xFF;
@@ -182,6 +182,7 @@ size_t IDERemovable::atapi_get_mode_page(uint8_t page_ctrl, uint8_t page_idx, ui
         {
             // Mask out unchangeable parameters
             memset(buffer + 2, 0, 10);
+            buffer[2] = caching_mode_page_flags(page_ctrl);
         }
 
         return 12;

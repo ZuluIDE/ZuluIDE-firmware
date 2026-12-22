@@ -166,6 +166,15 @@ protected:
         bool unit_attention_reported; // Whether unit attention error has been reported to host for current media change
         bool not_ready;
         int crc_errors; // CRC errors in latest transfer
+        // Write cache enabled: the last SD card write of a write command completes in the background.
+        // Set from the write_cache setting, changed by the WCE bit of the caching mode page.
+        bool write_cache_enabled;
+        // The write command being handled allows its last SD card write to complete after the
+        // command has completed (not FUA, not WRITE AND VERIFY)
+        bool write_can_buffer;
+        // The sense data is a deferred error (response code 71h) for the command at sense_info
+        bool sense_deferred;
+        uint32_t sense_info;
     } m_atapi_state;
 
     struct
@@ -237,6 +246,12 @@ protected:
     virtual bool atapi_cmd_not_ready_error();
     bool atapi_cmd_ok();
 
+    // Report a failed buffered write of an earlier command (m_write_buffer_error) as a deferred error
+    bool atapi_deferred_error();
+
+    // Byte 2 of the caching mode page for writable devices: the WCE bit for the given page control
+    uint8_t caching_mode_page_flags(uint8_t page_ctrl);
+
     // ATAPI command handlers
 
     virtual bool handle_atapi_command_wrapper(const uint8_t *cmd);
@@ -254,6 +269,7 @@ protected:
     virtual bool atapi_read_capacity(const uint8_t *cmd);
     virtual bool atapi_read(const uint8_t *cmd);
     virtual bool atapi_write(const uint8_t *cmd);
+    virtual bool atapi_synchronize_cache(const uint8_t *cmd);
 
     // Fill in data fields of identify packet device response
     virtual void atapi_identify_packet_device_response(uint16_t *idf);

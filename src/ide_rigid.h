@@ -139,6 +139,12 @@ protected:
         int crc_errors; // CRC errors in latest transfer
         uint8_t multiple_mode_sectors;  // Number of sectors configured, or 0 for disabled
         uint32_t datain_track_sectors;  // Sectors for PHY to track in next PIO data in transfer, 0 for disabled
+        // Write cache enabled: the last SD card write of a write command completes in the background.
+        // Set from the write_cache setting, changed by SET FEATURES 02h/82h.
+        bool write_cache_enabled;
+        // SET FEATURES CCh: software reset reverts features to their power-on defaults.
+        // Off at power on (66h), so that a software reset keeps them, like the DMA mode.
+        bool revert_to_poweron;
     } m_ata_state;
 
     struct

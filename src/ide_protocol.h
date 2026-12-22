@@ -160,9 +160,33 @@ protected:
         int block_read_delay_us;
         int block_write_delay_us;
         bool supports_iordy;
+        // write_cache setting: write cache state at power on and after reset,
+        // for devices that can complete writes after the SD card write has started
+        bool write_cache;
     } m_devconfig;
 
     ide_phy_capabilities_t  m_phy_caps;
+
+    // A write cache can be enabled only when SD card writes can complete in the background
+    static bool write_cache_supported();
+
+    // A buffered SD card write of this device failed after its write command had completed.
+    // ATA devices report it with the next FLUSH CACHE, ATAPI devices as a deferred error.
+    struct {
+        bool pending;
+        uint32_t lba; // Start LBA of the write command
+    } m_write_buffer_error;
+
+    // Record this device as the issuer of the SD card write that was just buffered.
+    // Call after the write command's data has been passed to the SD card.
+    void set_write_buffer_owner(uint32_t lba);
+
+    // Turn any new buffered SD card write failure into a pending error of the device that issued the write
+    static void check_write_buffer_failures();
+
+    // Complete a buffered SD card write that is still in progress, then check for failures.
+    // Returns false and logs if the SD card could not complete it.
+    bool sync_write_buffer(const char *context);
 
     // Fill IDENTIFY (PACKET) DEVICE word 63 with the Multiword DMA modes supported up to max_mode
     // and the active mode, and words 65..66 with the Multiword DMA cycle times.
