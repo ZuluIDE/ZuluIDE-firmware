@@ -29,7 +29,19 @@
 #include "ZuluIDE_platform.h"
 #include <charconv>
 
-const char *g_log_firmwareversion = ZULU_FW_VERSION " " __DATE__ " " __TIME__;
+// The commit and time of the build, from the header that src/inject_build_info.py writes
+// on every build. Without the header, fall back to when this file was compiled.
+#if __has_include("ZuluIDE_build_info_generated.h")
+#include "ZuluIDE_build_info_generated.h"
+#endif
+#ifndef ZULU_BUILD_TIMESTAMP
+#define ZULU_BUILD_TIMESTAMP __DATE__ " " __TIME__
+#endif
+#ifndef ZULU_BUILD_GIT_REV
+#define ZULU_BUILD_GIT_REV "unknown"
+#endif
+
+const char *g_log_firmwareversion = ZULU_FW_VERSION " " ZULU_BUILD_TIMESTAMP " git:" ZULU_BUILD_GIT_REV;
 bool g_log_debug = true;
 
 // This memory buffer can be read by debugger and is also saved to zululog.txt
