@@ -67,6 +67,7 @@ void IDEATAPIDevice::initialize(int devidx)
     m_atapi_state.swdma_mode = -1;
     IDEDevice::initialize(devidx);
     apply_force_dma_mode(m_atapi_state.udma_mode, m_atapi_state.mwdma_mode, m_atapi_state.swdma_mode);
+    m_atapi_state.write_cache_enabled = write_cache_supported() && m_devconfig.write_cache;
 }
 
 void IDEATAPIDevice::print_device_config()
@@ -139,6 +140,10 @@ void IDEATAPIDevice::handle_event(ide_event_t evt)
 
             m_atapi_state.unit_attention = true;
             m_atapi_state.unit_attention_sense_asc = ATAPI_ASC_RESET_OCCURRED;
+
+            // Mode parameters revert to their defaults. A write still in progress
+            // completes before the next SD card access either way.
+            m_atapi_state.write_cache_enabled = write_cache_supported() && m_devconfig.write_cache;
         }
 
         set_device_signature(nullptr, 0, true);
@@ -918,6 +923,18 @@ bool IDEATAPIDevice::atapi_recv_data_block(uint8_t *data, uint16_t blocksize)
 
 bool IDEATAPIDevice::handle_atapi_command_wrapper(const uint8_t *cmd)
 {
+    // A buffered SD card write may have failed in the background since the last command.
+    // Report it on this command instead of running it (SPC deferred error), except on
+    // commands that report device state: REQUEST SENSE returns it as its sense data.
+    check_write_buffer_failures();
+    if (m_write_buffer_error.pending &&
+        cmd[0] != ATAPI_CMD_INQUIRY &&
+        cmd[0] != ATAPI_CMD_REQUEST_SENSE &&
+        cmd[0] != ATAPI_CMD_GET_EVENT_STATUS_NOTIFICATION)
+    {
+        return atapi_deferred_error();
+    }
+
         // These command bypass unit attention
     switch (cmd[0])
     {
@@ -975,7 +992,7 @@ bool IDEATAPIDevice::handle_atapi_command(const uint8_t *cmd)
         case ATAPI_CMD_WRITE10:         return atapi_write(cmd);
         case ATAPI_CMD_WRITE12:         return atapi_write(cmd);
         case ATAPI_CMD_WRITE_AND_VERIFY10: return atapi_write(cmd);
-        case ATAPI_CMD_SYNCHRONIZE_CACHE: return atapi_cmd_ok();
+        case ATAPI_CMD_SYNCHRONIZE_CACHE: return atapi_synchronize_cache(cmd);
         case ATAPI_CMD_ATA_PASSTHROUGH:
             dbgmsg("-- Unimplemented ATAPI command ", get_atapi_command_name(cmd[0]));
             return atapi_cmd_error(ATAPI_SENSE_ILLEGAL_REQ, ATAPI_ASC_INVALID_CMD);
@@ -1033,6 +1050,7 @@ bool IDEATAPIDevice::atapi_cmd_error(uint8_t sense_key, uint16_t sense_asc)
 
     m_atapi_state.sense_key = sense_key;
     m_atapi_state.sense_asc = sense_asc;
+    m_atapi_state.sense_deferred = false;
     m_atapi_state.data_state = ATAPI_DATA_IDLE;
 
     ide_registers_t regs = {};
@@ -1067,6 +1085,7 @@ bool IDEATAPIDevice::atapi_cmd_ok()
     {
         m_atapi_state.sense_key = ATAPI_SENSE_NO_SENSE;
         m_atapi_state.sense_asc = ATAPI_ASC_NO_ASC;
+        m_atapi_state.sense_deferred = false;
     }
 
     m_atapi_state.data_state = ATAPI_DATA_IDLE;
@@ -1305,15 +1324,33 @@ bool IDEATAPIDevice::atapi_mode_select(const uint8_t *cmd)
         return atapi_cmd_error(ATAPI_SENSE_ABORTED_CMD, 0);
     }
 
-    while (buf < &m_buffer.bytes[paramLength])
+    // Skip the mode parameter header and the block descriptors
+    size_t offset;
+    if (cmd[0] == ATAPI_CMD_MODE_SELECT6)
     {
-        uint8_t page_idx = buf[0] & 0x3F;
-        uint8_t page_ctrl = buf[0] >> 6;
-        uint16_t datalength = buf[1] + 2;
+        offset = 4 + (paramLength >= 4 ? buf[3] : 0);
+    }
+    else
+    {
+        offset = 8 + (paramLength >= 8 ? parse_be16(&buf[6]) : 0);
+    }
 
-        dbgmsg("-- Set mode page ", page_idx, ", value ", bytearray(buf, datalength));
-        atapi_set_mode_page(page_ctrl, page_idx, buf, datalength);
-        buf += datalength;
+    while (offset + 2 <= paramLength)
+    {
+        const uint8_t *page = &m_buffer.bytes[offset];
+        uint8_t page_idx = page[0] & 0x3F;
+        uint8_t page_ctrl = page[0] >> 6;
+        uint16_t datalength = page[1] + 2;
+        if (offset + datalength > paramLength)
+        {
+            logmsg("-- MODE SELECT page ", page_idx, " is truncated, length ", (int)datalength,
+                   " but only ", (int)(paramLength - offset), " bytes left");
+            return atapi_cmd_error(ATAPI_SENSE_ILLEGAL_REQ, ATAPI_ASC_PARAMETER_LENGTH_ERROR);
+        }
+
+        dbgmsg("-- Set mode page ", page_idx, ", value ", bytearray(page, datalength));
+        atapi_set_mode_page(page_ctrl, page_idx, page, datalength);
+        offset += datalength;
     }
 
     return atapi_cmd_ok();
@@ -1321,6 +1358,18 @@ bool IDEATAPIDevice::atapi_mode_select(const uint8_t *cmd)
 
 bool IDEATAPIDevice::atapi_request_sense(const uint8_t *cmd)
 {
+    if (m_write_buffer_error.pending && !m_atapi_state.not_ready && !m_atapi_state.unit_attention &&
+        m_atapi_state.sense_key == ATAPI_SENSE_NO_SENSE)
+    {
+        // Nothing else to report, return the failed buffered write as a deferred error
+        logmsg("-- Reporting failed buffered write of command LBA ", m_write_buffer_error.lba,
+               " in REQUEST SENSE data");
+        m_write_buffer_error.pending = false;
+        m_atapi_state.sense_key = ATAPI_SENSE_MEDIUM_ERROR;
+        m_atapi_state.sense_asc = ATAPI_ASC_WRITE_ERROR_AUTO_REALLOCATION_FAILED;
+        m_atapi_state.sense_deferred = true;
+        m_atapi_state.sense_info = m_write_buffer_error.lba;
+    }
 
     uint8_t sense_key =  m_atapi_state.not_ready ? ATAPI_SENSE_NOT_READY : m_atapi_state.sense_key;
     uint16_t sense_asc =  m_atapi_state.not_ready ? ATAPI_ASC_NO_MEDIUM : m_atapi_state.unit_attention ? m_atapi_state.unit_attention_sense_asc : m_atapi_state.sense_asc;
@@ -1333,6 +1382,12 @@ bool IDEATAPIDevice::atapi_request_sense(const uint8_t *cmd)
     resp[2] = sense_key;
     resp[7] = sense_length - 7;
     write_be16(&resp[12], sense_asc);
+    if (m_atapi_state.sense_deferred && sense_key == m_atapi_state.sense_key)
+    {
+        // Deferred error, Valid=1 with the start LBA of the write command that failed
+        resp[0] = 0xF1;
+        write_be32(&resp[3], m_atapi_state.sense_info);
+    }
 
     if (req_bytes < sense_length) sense_length = req_bytes;
     atapi_send_data(m_buffer.bytes, sense_length);
@@ -1355,6 +1410,7 @@ bool IDEATAPIDevice::atapi_request_sense(const uint8_t *cmd)
     {
         m_atapi_state.sense_key = ATAPI_SENSE_NO_SENSE;
         m_atapi_state.sense_asc = ATAPI_ASC_NO_ASC;
+        m_atapi_state.sense_deferred = false;
     }
 
     if (!m_atapi_state.not_ready && m_atapi_state.unit_attention)
@@ -1595,16 +1651,33 @@ bool IDEATAPIDevice::atapi_write(const uint8_t *cmd)
         return atapi_cmd_error(ATAPI_SENSE_ILLEGAL_REQ, ATAPI_ASC_LBA_OUT_OF_RANGE);
     }
 
-    dbgmsg("-- Write ", (int64_t)transfer_len, " sectors starting at ", (int64_t)lba);
-    return doWrite(lba, transfer_len);
+    // The data must be on the medium before the command completes with FUA (Force Unit
+    // Access) set, and for WRITE AND VERIFY. Otherwise the write cache can be used.
+    bool fua = (cmd[0] == ATAPI_CMD_WRITE10 || cmd[0] == ATAPI_CMD_WRITE12) && (cmd[1] & 0x08);
+    m_atapi_state.write_can_buffer = !fua && cmd[0] != ATAPI_CMD_WRITE_AND_VERIFY10;
+
+    dbgmsg("-- Write ", (int64_t)transfer_len, " sectors starting at ", (int64_t)lba, fua ? " FUA" : "");
+    bool result = doWrite(lba, transfer_len);
+    m_atapi_state.write_can_buffer = false;
+    return result;
 }
 
 // Start write transfer to image file. Can be called directly by subclasses.
 bool IDEATAPIDevice::doWrite(uint32_t lba, uint32_t transfer_len)
 {
+    // With the write cache enabled, let the last SD card write of the command complete in
+    // the background while the host handles the interrupt and sends the next command.
+    // A failure is reported to the host as a deferred error, or by SYNCHRONIZE CACHE.
+    bool buffer_last = m_atapi_state.write_cache_enabled && m_atapi_state.write_can_buffer;
+    m_image->set_buffer_last_write(buffer_last);
     bool status = m_image->write((uint64_t)lba * m_devinfo.bytes_per_sector,
                                 m_devinfo.bytes_per_sector, transfer_len,
                                 this);
+    m_image->set_buffer_last_write(false);
+    if (buffer_last)
+    {
+        set_write_buffer_owner(lba);
+    }
 
     if (status)
     {
@@ -1644,7 +1717,69 @@ size_t IDEATAPIDevice::atapi_get_mode_page(uint8_t page_ctrl, uint8_t page_idx, 
 
 void IDEATAPIDevice::atapi_set_mode_page(uint8_t page_ctrl, uint8_t page_idx, const uint8_t *buffer, size_t length)
 {
+    if (page_idx == ATAPI_MODESENSE_CACHING && length >= 3 && m_devinfo.writable)
+    {
+        bool wce = (buffer[2] & 0x04) != 0;
+        dbgmsg("-- MODE SELECT caching page, write cache ", wce ? "enabled" : "disabled");
+        m_atapi_state.write_cache_enabled = wce && write_cache_supported();
+        if (!wce)
+        {
+            // Empty the cache like a drive does. A failure is reported as a deferred error.
+            sync_write_buffer("MODE SELECT disable write cache");
+        }
+    }
+}
 
+uint8_t IDEATAPIDevice::caching_mode_page_flags(uint8_t page_ctrl)
+{
+    // WCE (write cache enable) can be changed only when SD card writes can be buffered
+    const uint8_t WCE = 0x04;
+    bool supported = write_cache_supported() && m_devinfo.writable;
+    if (page_ctrl == 1)
+    {
+        return supported ? WCE : 0;
+    }
+
+    bool enabled;
+    if (page_ctrl == 0)
+        enabled = m_atapi_state.write_cache_enabled; // Current
+    else
+        enabled = m_devconfig.write_cache; // Default and saved: the write_cache setting
+    return (supported && enabled) ? WCE : 0;
+}
+
+bool IDEATAPIDevice::atapi_synchronize_cache(const uint8_t *cmd)
+{
+    // The last SD card write of a write command can still be in progress. Complete it, and
+    // report it here if it fails. A failure found earlier was already reported as a deferred
+    // error before this command ran.
+    bool synced = sync_write_buffer("SYNCHRONIZE CACHE");
+    bool failed = m_write_buffer_error.pending;
+    if (!synced || failed)
+    {
+        logmsg("-- SYNCHRONIZE CACHE failed: SD card sync ", synced ? "ok" : "failed",
+               failed ? ", buffered write lost" : "");
+        m_write_buffer_error.pending = false;
+        return atapi_cmd_error(ATAPI_SENSE_MEDIUM_ERROR, ATAPI_ASC_WRITE_ERROR_AUTO_REALLOCATION_FAILED);
+    }
+    return atapi_cmd_ok();
+}
+
+bool IDEATAPIDevice::atapi_deferred_error()
+{
+    if (ide_phy_is_command_interrupted())
+    {
+        // Report it on the new command instead
+        return true;
+    }
+
+    uint32_t lba = m_write_buffer_error.lba;
+    logmsg("-- Reporting failed buffered write of command LBA ", lba, " as a deferred error");
+    m_write_buffer_error.pending = false;
+    atapi_cmd_error(ATAPI_SENSE_MEDIUM_ERROR, ATAPI_ASC_WRITE_ERROR_AUTO_REALLOCATION_FAILED);
+    m_atapi_state.sense_deferred = true;
+    m_atapi_state.sense_info = lba;
+    return true;
 }
 
 size_t IDEATAPIDevice::atapi_get_configuration(uint8_t return_type, uint16_t feature, uint8_t *buffer, size_t max_bytes)
@@ -1764,6 +1899,10 @@ void IDEATAPIDevice::eject_media()
 {
     if (!m_removable.ejected)
     {
+        // Complete a buffered write to the image before it goes away.
+        // A failure is reported to the host as a deferred error.
+        sync_write_buffer("Eject");
+
         if (m_image)
         {
             char filename[MAX_FILE_PATH+1];

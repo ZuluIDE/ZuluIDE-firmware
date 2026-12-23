@@ -45,6 +45,11 @@
 
 #define SDIO_SDFAT_PREFETCH_BUFFER 8192
 
+// Write buffer for the last SD card write of an ATA write command, see IDEImageFile::write().
+// If the last write is larger, only its final 8 kB complete in the background.
+// The memory is shared with the prefetch buffer.
+#define SDIO_SDFAT_WRITE_BUFFER 8192
+
 // GPIO pins come from platform header
 // #define SDIO_CLK 34
 // #define SDIO_CMD 35

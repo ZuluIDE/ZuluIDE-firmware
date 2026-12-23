@@ -98,6 +98,11 @@ public:
     // It will return the number of blocks available at data.
     virtual bool write(uint64_t startpos, size_t blocksize, size_t num_blocks, Callback *callback) = 0;
 
+    // While enabled, the last SD card write of each write() call can complete in the
+    // background after write() has returned. Any later SD card access waits for it.
+    // Has no effect on platforms without PLATFORM_HAS_SD_WRITE_BUFFERING.
+    virtual void set_buffer_last_write(bool enable) {}
+
     // \todo This should really be moved to IDEDevice somehow
     virtual void set_drive_type(drive_type_t type) = 0;
     virtual drive_type_t get_drive_type() = 0;
@@ -131,6 +136,7 @@ public:
     virtual bool read(uint64_t startpos, size_t blocksize, size_t num_blocks, Callback *callback) override;
     virtual bool read_zeros(size_t blocksize, size_t num_blocks, Callback *callback) override;
     virtual bool write(uint64_t startpos, size_t blocksize, size_t num_blocks, Callback *callback) override;
+    virtual void set_buffer_last_write(bool enable) override { m_buffer_last_write = enable; }
 
     // Support for opening a folder for images that consist of multiple files.
     // Currently used for .cue / .bin sets.
@@ -173,6 +179,9 @@ protected:
 
     char m_prefix[5];
     drive_type_t m_drive_type;
+
+    // Buffer the last SD card write of write(), see set_buffer_last_write()
+    bool m_buffer_last_write = false;
 
     bool internal_open(const char *filename, bool quiet = false);
 

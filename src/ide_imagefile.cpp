@@ -406,6 +406,7 @@ void IDEImageFile::sd_read_callback(uint32_t bytes_complete)
 /******************************/
 
 // For now this uses simple blocking access, because we don't need CD-ROM write yet.
+// With set_buffer_last_write() the last SD card write can complete after this returns.
 bool IDEImageFile::write(uint64_t startpos, size_t blocksize, size_t num_blocks, Callback *callback)
 {
     if (!m_file.seek(startpos)) return false;
@@ -440,9 +441,26 @@ bool IDEImageFile::write(uint64_t startpos, size_t blocksize, size_t num_blocks,
 
             // Write data to SD card and process callbacks
             uint8_t *buf = m_buffer + blocksize * start_idx;
+#ifdef PLATFORM_HAS_SD_WRITE_BUFFERING
+            // Let the last SD card write complete in the background, so that the
+            // command can be completed while the card is still being written.
+            bool buffered = m_buffer_last_write && max_write > 0 &&
+                            sd_cb_state.blocks_done + max_write == sd_cb_state.num_blocks;
+            if (buffered)
+            {
+                platform_set_sd_write_buffering(true);
+            }
+#endif
             platform_set_sd_callback(&IDEImageFile::sd_write_callback, buf);
             int status = m_file.write(buf, blocksize * max_write);
             platform_set_sd_callback(nullptr, nullptr);
+#ifdef PLATFORM_HAS_SD_WRITE_BUFFERING
+            if (buffered)
+            {
+                // Any SD card access after this waits for the buffered write to complete
+                platform_set_sd_write_buffering(false);
+            }
+#endif
 
             // Check status of SD card write
             if (status != blocksize * max_write)

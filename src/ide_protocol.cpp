@@ -612,9 +612,87 @@ void IDEDevice::set_ident_strings(const char* default_model, const char* default
 
 }
 
+#ifdef PLATFORM_HAS_SD_WRITE_BUFFERING
+// The write command whose last SD card write was buffered most recently. Only one
+// buffered write is in progress at a time, so a new failure belongs to this command.
+static struct {
+    IDEDevice *device;
+    uint32_t lba;
+    uint32_t reported_failures; // Failure count already turned into a pending error
+} g_wrbuf_owner = {nullptr, 0, 0};
+#endif
+
+bool IDEDevice::write_cache_supported()
+{
+#ifdef PLATFORM_HAS_SD_WRITE_BUFFERING
+    return true;
+#else
+    return false;
+#endif
+}
+
+void IDEDevice::set_write_buffer_owner(uint32_t lba)
+{
+#ifdef PLATFORM_HAS_SD_WRITE_BUFFERING
+    // A failure found until now belongs to the previously buffered write, because the
+    // write that was just buffered completes only after the command has finished.
+    check_write_buffer_failures();
+    g_wrbuf_owner.device = this;
+    g_wrbuf_owner.lba = lba;
+#endif
+}
+
+void IDEDevice::check_write_buffer_failures()
+{
+#ifdef PLATFORM_HAS_SD_WRITE_BUFFERING
+    uint32_t failures = platform_get_sd_write_buffer_failures();
+    if (failures == g_wrbuf_owner.reported_failures)
+    {
+        return;
+    }
+
+    uint32_t new_failures = failures - g_wrbuf_owner.reported_failures;
+    g_wrbuf_owner.reported_failures = failures;
+
+    IDEDevice *owner = g_wrbuf_owner.device;
+    if (!owner)
+    {
+        logmsg("ERROR: Buffered SD card write failed, but the write command that issued it is not known");
+        return;
+    }
+
+    logmsg("ERROR: Buffered SD card write failed after the write command had completed: DEV",
+           owner->m_devconfig.dev_index, ", command LBA ", g_wrbuf_owner.lba, ", ",
+           (int)new_failures, " failure(s). Reporting it to the host.");
+
+    if (!owner->m_write_buffer_error.pending)
+    {
+        // Report the first failure until the host has been told about it
+        owner->m_write_buffer_error.pending = true;
+        owner->m_write_buffer_error.lba = g_wrbuf_owner.lba;
+    }
+#endif
+}
+
+bool IDEDevice::sync_write_buffer(const char *context)
+{
+    bool synced = true;
+#ifdef PLATFORM_HAS_SD_WRITE_BUFFERING
+    synced = SD.card() && SD.card()->syncDevice();
+    if (!synced)
+    {
+        logmsg(context, ": DEV", m_devconfig.dev_index, " SD card sync failed, error code ",
+               SD.card() ? (int)SD.card()->errorCode() : -1);
+    }
+    check_write_buffer_failures();
+#endif
+    return synced;
+}
+
 void IDEDevice::initialize(int devidx)
 {
     memset(&m_devconfig, 0, sizeof(m_devconfig));
+    memset(&m_write_buffer_error, 0, sizeof(m_write_buffer_error));
 
     m_devconfig.dev_index = devidx;
 
@@ -651,6 +729,7 @@ void IDEDevice::initialize(int devidx)
     m_devconfig.ide_identify_gencfg = ini_getl("IDE", "identify_gencfg", 0, CONFIGFILE);
     m_devconfig.block_read_delay_us = ini_getl("IDE", "block_read_delay_us", 0, CONFIGFILE);
     m_devconfig.block_write_delay_us = ini_getl("IDE", "block_write_delay_us", 0, CONFIGFILE);
+    m_devconfig.write_cache = ini_getl("IDE", "write_cache", 1, CONFIGFILE) != 0;
 
     g_ignore_cmd_interrupt = ini_getl("IDE", "ignore_command_interrupt", 1, CONFIGFILE);
     m_devconfig.max_udma_mode = std::min(m_phy_caps.max_udma_mode, m_devconfig.max_udma_mode);

@@ -81,6 +81,7 @@ void IDERigidDevice::initialize(int devidx)
     m_ata_state.mwdma_mode = -1;
     m_ata_state.swdma_mode = -1;
     apply_force_dma_mode(m_ata_state.udma_mode, m_ata_state.mwdma_mode, m_ata_state.swdma_mode);
+    m_ata_state.write_cache_enabled = write_cache_supported() && m_devconfig.write_cache;
     memset(&m_removable, 0, sizeof(m_removable));
     m_devinfo.bytes_per_sector = 512;
     m_devinfo.seek_delay_ms = ini_getl("IDE", "seek_delay", 1, CONFIGFILE);
@@ -197,6 +198,9 @@ void IDERigidDevice::insert_media(IDEImage *image)
 
 bool IDERigidDevice::handle_command(ide_registers_t *regs)
 {
+    // A buffered SD card write may have failed in the background since the last command
+    check_write_buffer_failures();
+
     delay(m_devconfig.access_delay);
 
     if (m_devinfo.seek_executed)
@@ -371,10 +375,12 @@ bool IDERigidDevice::cmd_set_features(ide_registers_t *regs)
     else if (feature == IDE_SET_FEATURE_DISABLE_REVERT_TO_POWERON)
     {
         dbgmsg("-- DEV", m_devconfig.dev_index, ": Disable revert to power-on defaults");
+        m_ata_state.revert_to_poweron = false;
     }
     else if (feature == IDE_SET_FEATURE_ENABLE_REVERT_TO_POWERON)
     {
         dbgmsg("-- DEV", m_devconfig.dev_index, ": Enable revert to power-on defaults");
+        m_ata_state.revert_to_poweron = true;
     }
     else if (feature == IDE_SET_FEATURE_ENABLE_ECC)
     {
@@ -390,11 +396,17 @@ bool IDERigidDevice::cmd_set_features(ide_registers_t *regs)
     }
     else if (feature == IDE_SET_FEATURE_ENABLE_WRITE_CACHE)
     {
+        // Without SD card write buffering this is accepted but has no effect, as before
         dbgmsg("-- DEV", m_devconfig.dev_index, ": Enable write cache");
+        m_ata_state.write_cache_enabled = write_cache_supported();
     }
     else if (feature == IDE_SET_FEATURE_DISABLE_WRITE_CACHE)
     {
+        // Write commands complete only after the data is on the SD card, see cmd_write()
         dbgmsg("-- DEV", m_devconfig.dev_index, ": Disable write cache");
+        m_ata_state.write_cache_enabled = false;
+        // Empty the cache like a drive does. A failure stays pending for FLUSH CACHE.
+        sync_write_buffer("SET FEATURES disable write cache");
     }
     else
     {
@@ -642,14 +654,27 @@ bool IDERigidDevice::cmd_write(ide_registers_t *regs, bool dma_transfer, bool is
         uint32_t rest_sectors = sector_count % sectors_per_block;
         uint64_t rest_offset = file_offset + (uint64_t)full_blocks * sectors_per_block * sector_size;
 
+        // With the write cache enabled, let the last SD card write of the command complete
+        // in the background while the host handles the interrupt and sends the next command.
+        // A failure is reported to the host by the next FLUSH CACHE.
+        bool buffer_last = m_ata_state.write_cache_enabled;
+
         if (full_blocks > 0)
         {
+            m_image->set_buffer_last_write(buffer_last && rest_sectors == 0);
             status = m_image->write(file_offset, sector_size * sectors_per_block, full_blocks, this);
         }
 
         if (status && rest_sectors > 0)
         {
+            m_image->set_buffer_last_write(buffer_last);
             status = m_image->write(rest_offset, sector_size * rest_sectors, 1, this);
+        }
+        m_image->set_buffer_last_write(false);
+
+        if (buffer_last)
+        {
+            set_write_buffer_owner(lba);
         }
     }
     else
@@ -677,7 +702,29 @@ bool IDERigidDevice::cmd_write(ide_registers_t *regs, bool dma_transfer, bool is
 
 bool IDERigidDevice::cmd_flush_cache(ide_registers_t *regs)
 {
-    /// stub out flush cache command, just return success
+    // The last SD card write of a write command can still be in progress. Complete it,
+    // and report an error if it or an earlier buffered write of this device failed.
+    bool synced = sync_write_buffer("FLUSH CACHE");
+    if (!synced || m_write_buffer_error.pending)
+    {
+        regs->error = IDE_ERROR_ABORT;
+        if (m_write_buffer_error.pending)
+        {
+            // Error outputs have the address of the first sector that could not be written.
+            // The failed SD card sectors are not known here, use the start LBA of the command.
+            uint32_t lba = m_write_buffer_error.lba;
+            logmsg("FLUSH CACHE: DEV", m_devconfig.dev_index, " reporting failed write of command LBA ", lba);
+            m_write_buffer_error.pending = false;
+            regs->lba_low = lba & 0xFF;
+            regs->lba_mid = (lba >> 8) & 0xFF;
+            regs->lba_high = (lba >> 16) & 0xFF;
+            regs->device = (regs->device & 0xF0) | ((lba >> 24) & 0x0F);
+        }
+        ide_phy_set_regs(regs);
+        ide_phy_assert_irq(IDE_STATUS_DEVRDY | IDE_STATUS_DSC | IDE_STATUS_ERR);
+        return true;
+    }
+
     regs->error = 0;
     ide_phy_set_regs(regs);
     ide_phy_assert_irq(IDE_STATUS_DEVRDY | IDE_STATUS_DSC);
@@ -861,6 +908,20 @@ bool IDERigidDevice::cmd_identify_device(ide_registers_t *regs)
     idf[IDE_IDENTIFY_OFFSET_COMMAND_SET_SUPPORT_2] = 0x4000;
     idf[IDE_IDENTIFY_OFFSET_COMMAND_SET_SUPPORT_3] = 0x4000;
     idf[IDE_IDENTIFY_OFFSET_COMMAND_SET_ENABLED_1] = 0x7004;
+    if (write_cache_supported())
+    {
+        // Volatile write cache, see cmd_write(). Hosts that see it enabled flush it
+        // with FLUSH CACHE, which reports buffered writes that failed.
+        idf[IDE_IDENTIFY_OFFSET_COMMAND_SET_SUPPORT_1] |= 0x0020; // Write cache supported
+        idf[IDE_IDENTIFY_OFFSET_COMMAND_SET_SUPPORT_2] |= 0x1000; // FLUSH CACHE supported
+        idf[IDE_IDENTIFY_OFFSET_COMMAND_SET_ENABLED_2] |= 0x1000; // FLUSH CACHE supported
+        // Bits 15:14 = 01: words 85-87 are valid. Linux ignores the write cache enabled bit without this.
+        idf[IDE_IDENTIFY_OFFSET_COMMAND_SET_INFO] |= 0x4000;
+        if (m_ata_state.write_cache_enabled)
+        {
+            idf[IDE_IDENTIFY_OFFSET_COMMAND_SET_ENABLED_1] |= 0x0020; // Write cache enabled
+        }
+    }
 
     // Security status — advertise security feature set as available and unlocked so
     // hosts that probe ATA security during startup (e.g. Denso TSC Gen 3/4 nav units)
@@ -1090,6 +1151,17 @@ void IDERigidDevice::handle_event(ide_event_t evt)
             m_ata_state.mwdma_mode = -1;
             m_ata_state.swdma_mode = -1;
             apply_force_dma_mode(m_ata_state.udma_mode, m_ata_state.mwdma_mode, m_ata_state.swdma_mode);
+        }
+
+        if (evt == IDE_EVENT_HWRST || m_ata_state.revert_to_poweron)
+        {
+            // Back to the power-on write cache setting. A write still in progress
+            // completes before the next SD card access either way.
+            m_ata_state.write_cache_enabled = write_cache_supported() && m_devconfig.write_cache;
+        }
+        if (evt == IDE_EVENT_HWRST)
+        {
+            m_ata_state.revert_to_poweron = false;
         }
         m_devinfo.seek_executed = false;
         set_device_signature(nullptr, 0, true);

@@ -119,6 +119,10 @@ void IDEZipDrive::eject_media()
     // again. Without this guard the recursion stack-overflows.
     m_removable.ejected = true;
 
+    // Complete a buffered write to the image before it goes away.
+    // A failure is reported to the host as a deferred error.
+    sync_write_buffer("Eject");
+
     char filename[MAX_FILE_PATH+1];
     if (m_image && m_image->get_image_name(filename, sizeof(filename)))
         logmsg("Device ejecting media: \"", filename, "\"");
@@ -812,7 +816,7 @@ size_t IDEZipDrive::atapi_get_mode_page(uint8_t page_ctrl, uint8_t page_idx, uin
     {
         buffer[0] = ATAPI_MODESENSE_CACHING;
         buffer[1] = 0x0A; // Page length
-        buffer[2] = 0x00; // Write cache off
+        buffer[2] = caching_mode_page_flags(page_ctrl); // WCE (write cache enable)
         buffer[3] = 0x00;
         buffer[4] = 0xFF;
         buffer[5] = 0xFF;
@@ -827,6 +831,7 @@ size_t IDEZipDrive::atapi_get_mode_page(uint8_t page_ctrl, uint8_t page_idx, uin
         {
             // Mask out unchangeable parameters
             memset(buffer + 2, 0, 10);
+            buffer[2] = caching_mode_page_flags(page_ctrl);
         }
 
         return 12;
