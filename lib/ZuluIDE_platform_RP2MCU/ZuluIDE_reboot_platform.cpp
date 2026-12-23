@@ -67,6 +67,11 @@ bool platform_rebooted_standard()
     return (watchdog_hw->scratch[0] == REBOOT_INTO_STD_MAGIC_NUM);
 }
 
+void platform_clear_reboot_request()
+{
+    watchdog_hw->scratch[0] = 0;
+}
+
 // Start the reboot process
 void platform_start_reboot(reboot_cmd_t mode)
 {
