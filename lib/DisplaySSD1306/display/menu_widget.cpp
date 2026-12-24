@@ -31,6 +31,18 @@ using namespace zuluide;
 
 static const char* toString(const zuluide::control::MenuState::Entry value);
 
+void MenuWidget::drawEntry(zuluide::control::MenuState::Entry entry, float centerX, int y) {
+  if (currentDispState->GetMenuState().GetCurrentEntry() == entry) {
+    graph->setTextColor(BLACK, WHITE);
+  }
+
+  const char* text = toString(entry);
+  auto entrySize = MeasureText (text);
+  graph->setCursor(bounds.size.width * centerX - entrySize.width / 2, y + MENU_OFFSET);
+  graph->print(text);
+  graph->setTextColor(WHITE, BLACK);
+}
+
 MenuWidget::MenuWidget(Adafruit_SSD1306 *g, Rectangle b, Size cb) :
   Widget(g, b)
 {
@@ -41,6 +53,14 @@ void MenuWidget::Display () {
   graph->setTextColor(WHITE, BLACK);
 
   DrawCenteredTextAt ("-- Menu --", 0);
+
+  if (currentDispState->GetMenuState().IsHardDriveMenu()) {
+    // Hard drive images cannot be ejected or changed, only Info and Back are shown,
+    // side by side on the middle row.
+    drawEntry(zuluide::control::MenuState::Entry::Info, .25, 16);
+    drawEntry(zuluide::control::MenuState::Entry::Back, .75, 16);
+    return;
+  }
 
   const char* selectMenuText = toString(zuluide::control::MenuState::Entry::Select);
   if (currentDispState->GetMenuState().GetCurrentEntry() == zuluide::control::MenuState::Entry::Select) {

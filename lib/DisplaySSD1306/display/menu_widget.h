@@ -34,6 +34,7 @@ namespace zuluide {
     MenuWidget(Adafruit_SSD1306 *graph, Rectangle bounds, Size charBounds);
     virtual void Display ();
   private:
+    void drawEntry(zuluide::control::MenuState::Entry entry, float centerX, int y);
     Size charBounds;
   };
 }

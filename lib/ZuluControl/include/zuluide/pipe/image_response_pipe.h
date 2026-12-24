@@ -50,6 +50,10 @@ class ImageResponsePipe : public Observable<ImageResponse<SrcType>>
     void EndUpdate();
     void Reset();
     /**
+     * Only offer images that can be used by a drive of driveType, see ImageIterator::SetDriveTypeFilter()
+     */
+    void SetDriveTypeFilter(drive_type_t driveType);
+    /**
      * A call back to handle image requests, run via the Image Request Pipe
      */
     void HandleRequest(ImageRequest<SrcType>& current);
@@ -96,6 +100,12 @@ class ImageResponsePipe : public Observable<ImageResponse<SrcType>>
 template <typename SrcType>
 ImageResponsePipe<SrcType>::ImageResponsePipe() : isUpdating(false) 
 {
+}
+
+template<typename SrcType>
+void ImageResponsePipe<SrcType>::SetDriveTypeFilter(drive_type_t driveType)
+{
+  imageIterator.SetDriveTypeFilter(driveType);
 }
 
 template<typename SrcType>

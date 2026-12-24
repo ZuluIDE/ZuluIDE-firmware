@@ -34,7 +34,7 @@ SystemStatus::SystemStatus()
 }
 
 SystemStatus::SystemStatus(const SystemStatus& src)
-  : firmwareVersion(src.firmwareVersion), isCardPresent(src.isCardPresent), isPrimary(src.isPrimary), isPreventRemovable(src.isPreventRemovable), isDeferred(src.isDeferred), isEject(src.isEject)
+  : firmwareVersion(src.firmwareVersion), hasSecondDevice(src.hasSecondDevice), isCardPresent(src.isCardPresent), isPrimary(src.isPrimary), isPreventRemovable(src.isPreventRemovable), isDeferred(src.isDeferred), isEject(src.isEject)
 {
   if (src.primary) {
     primary = std::move(src.primary->Clone());
@@ -43,6 +43,10 @@ SystemStatus::SystemStatus(const SystemStatus& src)
   if (src.loadedImage) {
     loadedImage = std::make_unique<zuluide::images::Image>(*src.loadedImage);
   }
+
+  if (src.secondDeviceImage) {
+    secondDeviceImage = std::make_unique<zuluide::images::Image>(*src.secondDeviceImage);
+  }
 }
 
 SystemStatus::SystemStatus(SystemStatus&& src)
@@ -50,6 +54,8 @@ SystemStatus::SystemStatus(SystemStatus&& src)
   firmwareVersion = std::move(src.firmwareVersion);
   primary = std::move(src.primary);
   loadedImage = std::move(src.loadedImage);
+  secondDeviceImage = std::move(src.secondDeviceImage);
+  hasSecondDevice = src.hasSecondDevice;
   isCardPresent = src.isCardPresent;
   isPrimary = src.isPrimary;
   isPreventRemovable = src.isPreventRemovable;
@@ -61,6 +67,8 @@ SystemStatus& SystemStatus::operator= (SystemStatus&& src) {
   firmwareVersion = std::move(src.firmwareVersion);
   primary = std::move(src.primary);
   loadedImage = std::move(src.loadedImage);
+  secondDeviceImage = std::move(src.secondDeviceImage);
+  hasSecondDevice = src.hasSecondDevice;
   isCardPresent = src.isCardPresent;
   isPrimary = src.isPrimary;
   isPreventRemovable = src.isPreventRemovable;  
@@ -83,6 +91,15 @@ SystemStatus& SystemStatus::operator= (const SystemStatus& src) {
   {
     loadedImage = nullptr;
   }
+
+  if (src.secondDeviceImage) {
+    secondDeviceImage = std::make_unique<zuluide::images::Image>(*src.secondDeviceImage);
+  }
+  else
+  {
+    secondDeviceImage = nullptr;
+  }
+  hasSecondDevice = src.hasSecondDevice;
 
   isCardPresent = src.isCardPresent;
   isPrimary = src.isPrimary;
@@ -121,6 +138,42 @@ bool SystemStatus::LoadedImagesAreEqual(const SystemStatus& src) const {
   }
 
   return false;
+}
+
+void SystemStatus::SetSecondDeviceImage(std::unique_ptr<zuluide::images::Image> image) {
+  secondDeviceImage = std::move(image);
+}
+
+const zuluide::images::Image& SystemStatus::GetSecondDeviceImage() const {
+  return *secondDeviceImage;
+}
+
+bool SystemStatus::HasSecondDeviceImage() const {
+  return secondDeviceImage ? true : false;
+}
+
+bool SystemStatus::SecondDeviceImagesAreEqual(const SystemStatus& src) const {
+  if (secondDeviceImage && src.secondDeviceImage) {
+    return *secondDeviceImage == *src.secondDeviceImage;
+  }
+
+  return !secondDeviceImage && !src.secondDeviceImage;
+}
+
+bool SystemStatus::IsHardDriveOnly() const {
+  return primary && primary->GetDriveType() == drive_type_t::DRIVE_TYPE_RIGID;
+}
+
+void SystemStatus::SetHasSecondDevice(bool value) {
+  hasSecondDevice = value;
+}
+
+bool SystemStatus::HasSecondDevice() const {
+  return hasSecondDevice;
+}
+
+bool SystemStatus::HasTwoHardDrives() const {
+  return hasSecondDevice && IsHardDriveOnly();
 }
 
 bool SystemStatus::IsPrimary() const {

@@ -55,6 +55,12 @@ namespace zuluide::images {
     const std::string ToJson() const;
     const std::string ToJson(const char* fieldName) const;
     static drive_type_t ToDriveType(const ImageType toConvert);
+    /***
+        True when an image of imageType can be used by a drive of driveType. Images
+        without a type (ImageType::unknown) can be used by any drive, and every image
+        can be used when the drive type is not known.
+     **/
+    static bool IsCompatibleWithDriveType(const ImageType imageType, const drive_type_t driveType);
     static const char* GetImagePrefix(const ImageType toConvert);
     static ImageType InferImageTypeFromImagePrefix(const char* prefix);
     static ImageType InferImageTypeFromExtension(const char *filename);

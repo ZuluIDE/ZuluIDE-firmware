@@ -150,6 +150,32 @@ drive_type_t Image::ToDriveType(const Image::ImageType toConvert)
   }
 }
 
+bool Image::IsCompatibleWithDriveType(const Image::ImageType imageType, const drive_type_t driveType)
+{
+  if (driveType == DRIVE_TYPE_UKNOWN || driveType == DRIVE_TYPE_VIA_PREFIX) {
+    return true;
+  }
+
+  switch (imageType) {
+    case Image::ImageType::unknown:
+      return true;
+    case Image::ImageType::cdrom:
+      return driveType == DRIVE_TYPE_CDROM;
+    case Image::ImageType::zip100:
+      [[fallthrough]];
+    case Image::ImageType::zip250:
+      [[fallthrough]];
+    case Image::ImageType::zip750:
+      return driveType == DRIVE_TYPE_ZIP100 || driveType == DRIVE_TYPE_ZIP250;
+    case Image::ImageType::removable:
+      return driveType == DRIVE_TYPE_REMOVABLE;
+    case Image::ImageType::harddrive:
+      return driveType == DRIVE_TYPE_RIGID;
+    // Leave off default so we get a warning for unhandled cases
+  }
+  return false;
+}
+
 const char* Image::GetImagePrefix(const ImageType toConvert) {
   switch (toConvert) {
     case Image::ImageType::cdrom: {

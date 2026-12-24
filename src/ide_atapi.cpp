@@ -1937,6 +1937,8 @@ void IDEATAPIDevice::insert_media(IDEImage *image)
 
     // No open image provided; use the iterator to find and open one.
     zuluide::images::ImageIterator img_iterator;
+    // Only images that this device type can use, see Image::IsCompatibleWithDriveType()
+    img_iterator.SetDriveTypeFilter(g_ide_imagefile.get_drive_type());
     img_iterator.Reset();
     if (!img_iterator.IsEmpty())
     {
@@ -1955,6 +1957,8 @@ bool IDEATAPIDevice::insert_next_media(IDEImage *image)
 {
     bool loaded_media = false;
     zuluide::images::ImageIterator img_iterator;
+    // Only images that this device type can use, see Image::IsCompatibleWithDriveType()
+    img_iterator.SetDriveTypeFilter(g_ide_imagefile.get_drive_type());
     if (m_devinfo.removable && m_removable.ejected)
     {
         img_iterator.Reset();

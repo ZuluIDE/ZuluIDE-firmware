@@ -1902,6 +1902,8 @@ void IDECDROMDevice::insert_media(IDEImage *image)
 
     // No open image provided; use the iterator to find and open one.
     zuluide::images::ImageIterator img_iterator;
+    // Only images that this device type can use, see Image::IsCompatibleWithDriveType()
+    img_iterator.SetDriveTypeFilter(g_ide_imagefile.get_drive_type());
     img_iterator.Reset();
     if (!img_iterator.IsEmpty())
     {

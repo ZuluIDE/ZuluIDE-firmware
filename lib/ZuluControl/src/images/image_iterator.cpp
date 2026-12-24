@@ -38,8 +38,17 @@ FsFile ImageIterator::tmpFsFile;
 
 
 ImageIterator::ImageIterator() :
-  fileCount (0), isEmpty(true), parseMultiPartBinCueSize(true)
+  fileCount (0), isEmpty(true), parseMultiPartBinCueSize(true), driveTypeFilter(DRIVE_TYPE_UKNOWN)
 {
+}
+
+void ImageIterator::SetDriveTypeFilter(drive_type_t driveType) {
+  driveTypeFilter = driveType;
+}
+
+bool ImageIterator::matchesDriveTypeFilter(FsFile& file, const char* fileName) {
+  Image::ImageType type = file.isDirectory() ? Image::ImageType::cdrom : Image::InferImageTypeFromFileName(fileName);
+  return Image::IsCompatibleWithDriveType(type, driveTypeFilter);
 }
 
 int ImageIterator::GetFileCount() {
@@ -98,7 +107,8 @@ bool ImageIterator::Move(bool forward) {
     // Check the file.
     if (currentFile.openNext(&root, O_RDONLY) &&
         currentFile.getName(current_candidate, sizeof(current_candidate)) < sizeof(current_candidate) - 1) {
-      bool isValid = fileIsValidImage(currentFile, current_candidate);
+      bool isValid = fileIsValidImage(currentFile, current_candidate)
+                     && matchesDriveTypeFilter(currentFile, current_candidate);
       next = currentFile.dirIndex();
 
       currentFile.close();
@@ -272,7 +282,8 @@ void ImageIterator::Reset(bool warning) {
     // Get the file name and check that it is valid..
     memset(curFilePath, 0, sizeof(curFilePath));
     size_t filenameLen = curFile.getName(curFilePath, sizeof(curFilePath));
-    if (filenameLen < sizeof(curFilePath) - 1 && fileIsValidImage(curFile, curFilePath, warning)) {
+    if (filenameLen < sizeof(curFilePath) - 1 && fileIsValidImage(curFile, curFilePath, warning)
+        && matchesDriveTypeFilter(curFile, curFilePath)) {
       oneIsValid = true;
       if (!firstFilename[0] || strcasecmp(firstFilename, curFilePath) > 0)
       {

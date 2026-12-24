@@ -69,9 +69,17 @@ namespace zuluide::images {
      **/
     void SetParseMultiPartBinCueSize(bool value);
 
+    /***
+        Only iterate images that can be used by a drive of driveType, see
+        Image::IsCompatibleWithDriveType(). A folder with a .cue sheet is a CD-ROM image.
+        Defaults to DRIVE_TYPE_UKNOWN, every image. Takes effect on the next Reset().
+     **/
+    void SetDriveTypeFilter(drive_type_t driveType);
+
   private:
     bool Move(bool forward = true);
     bool FetchSizeFromCueFile();
+    bool matchesDriveTypeFilter(FsFile& file, const char* fileName);
     FsFile currentFile;
     static bool is_valid_filename(const char *name, bool warning = false, bool dual_device_mode = false);
     bool searchForCueSheetFile(FsFile *directory, FsFile *outputFile);
@@ -90,6 +98,7 @@ namespace zuluide::images {
     bool currentIsFirst;
     bool currentIsLast;
     bool parseMultiPartBinCueSize;
+    drive_type_t driveTypeFilter;
 
     static FsFile root;
     static char tmpFilePath[MAX_FILE_PATH + 1];

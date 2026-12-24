@@ -32,14 +32,22 @@ namespace zuluide::control {
   class MenuState : public BaseState {
   public:
     enum class Entry { Eject, Select, Back, Info };
-    MenuState (Entry value = Entry::Eject);
+    /***
+        The hard drive menu (hardDrive set) leaves out Eject and Select, the image of a
+        hard drive cannot be ejected or changed. Only Info and Back are shown.
+     **/
+    MenuState (Entry value = Entry::Eject, bool hardDrive = false);
     MenuState (const MenuState& src);
     Entry GetCurrentEntry () const;
+    bool IsHardDriveMenu () const;
+    bool IsEntryShown (Entry entry) const;
     void MoveToNextEntry();
     void MoveToPreviousEntry();
     MenuState& operator=(const MenuState& src);
   private:
     Entry currentEntry;
+    bool hardDriveMenu;
+    void moveToEntry(bool next);
   };
   
 }

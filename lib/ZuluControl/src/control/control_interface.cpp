@@ -165,7 +165,8 @@ void ControlInterface::SecondaryButtonPressed() {
   }
 
   case Mode::Status: {
-    if (currentStatus.HasLoadedImage()) {
+    // Hard drive images cannot be ejected.
+    if (currentStatus.HasLoadedImage() && !currentStatus.IsHardDriveOnly()) {
       if(statusController && statusController->IsPreventRemovable())
         displayController->SetMode(Mode::EjectPrevented);
       else

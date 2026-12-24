@@ -52,6 +52,35 @@ namespace zuluide::status {
     bool HasLoadedImage() const;
     bool LoadedImagesAreEqual(const SystemStatus& src) const;
     bool HasCurrentImage() const;
+
+    /***
+        Dual device mode: the image of the second emulated IDE device. That device is
+        always a hard drive and sits on the other position of the IDE channel from the
+        main device: device 0 when IsPrimary() is false, otherwise device 1.
+     **/
+    void SetSecondDeviceImage(std::unique_ptr<zuluide::images::Image> image);
+    const zuluide::images::Image& GetSecondDeviceImage() const;
+    bool HasSecondDeviceImage() const;
+    bool SecondDeviceImagesAreEqual(const SystemStatus& src) const;
+
+    /***
+        Whether the dual device mode's second device is configured. Unlike its image,
+        this is kept while the SD card is removed.
+     **/
+    void SetHasSecondDevice(bool value);
+    bool HasSecondDevice() const;
+
+    /***
+        True when every emulated IDE device is a hard drive. The second device of the
+        dual device mode is always a hard drive, so this only depends on the main device.
+     **/
+    bool IsHardDriveOnly() const;
+
+    /***
+        True when two hard drives are configured: the main device and the second device.
+     **/
+    bool HasTwoHardDrives() const;
+
     const std::string& GetFirmwareVersion() const;
 
     bool IsCardPresent() const;
@@ -71,6 +100,8 @@ namespace zuluide::status {
     std::unique_ptr<IDeviceStatus> primary;
     std::string firmwareVersion;
     std::unique_ptr<zuluide::images::Image> loadedImage;
+    std::unique_ptr<zuluide::images::Image> secondDeviceImage;
+    bool hasSecondDevice = false;
     bool isCardPresent;
     bool isPrimary;
     bool isPreventRemovable;

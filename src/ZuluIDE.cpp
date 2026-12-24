@@ -83,6 +83,11 @@ static bool g_isPrimary;
 static IDEImageFile g_ide_imagefile2;
 static IDERigidDevice g_ide_rigid2;
 static IDEDevice *g_ide_device2;
+// Which dual drive image (0 = HD0, 1 = HD1) the main device and the second device
+// were given at startup, -1 when the device does not use one. Kept so the same
+// images are reopened when the SD card is reinserted.
+static int g_dual_main_hd = -1;
+static int g_dual_second_hd = -1;
 #else
 static IDEDevice * const g_ide_device2 = nullptr;
 #endif
@@ -603,16 +608,20 @@ drive_type_t searchForDriveType() {
 }
 
 #ifdef ENABLE_DUAL_DEVICE
-// Find images for configuration of dual drive mode.
-// The images are prefixed with "HD0" and "HD1" 
-bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
+struct DualDriveImage
+{
+  bool found = false;
+  char filename[MAX_FILE_PATH + 1] = {0};
+  uint64_t size = 0;
+};
+
+static const char *const DUALDRIVE_IMAGE_PREFIX[2] = {DUALDRIVE_IMAGE_PRIMARY, DUALDRIVE_IMAGE_SECONDARY};
+
+// Find the images of the dual drive mode, prefixed with "HD0" (images[0]) and "HD1" (images[1])
+static void findDualDriveImages(DualDriveImage (&images)[2])
 {
   FsFile root = SD.open("/");
   FsFile file;
-  char HD0_filename[MAX_FILE_PATH + 1];
-  char HD1_filename[MAX_FILE_PATH + 1];
-  bool found_hd0 = false;
-  bool found_hd1 = false;
   while (file.openNext(&root, O_RDONLY))
   {
     if (!file.isDir())
@@ -623,23 +632,33 @@ bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
         continue; // Too long filename
       }
 
-      if (strncasecmp(filename, DUALDRIVE_IMAGE_PRIMARY, strlen(DUALDRIVE_IMAGE_PRIMARY)) == 0)
+      for (int i = 0; i < 2; i++)
       {
-        if (!ImageIterator::fileIsValidImage(file, filename, true, true))
-          continue;
-        found_hd0 = true;
-        strncpy(HD0_filename, filename, sizeof(HD0_filename));
-      }
-
-      if (strncasecmp(filename, DUALDRIVE_IMAGE_SECONDARY, strlen(DUALDRIVE_IMAGE_SECONDARY)) == 0)
-      {
-        if (!ImageIterator::fileIsValidImage(file, filename, true, true))
-          continue;
-        found_hd1 = true;
-        strncpy(HD1_filename, filename, sizeof(HD1_filename));
+        if (strncasecmp(filename, DUALDRIVE_IMAGE_PREFIX[i], strlen(DUALDRIVE_IMAGE_PREFIX[i])) == 0)
+        {
+          if (!ImageIterator::fileIsValidImage(file, filename, true, true))
+            continue;
+          images[i].found = true;
+          images[i].size = file.size();
+          strncpy(images[i].filename, filename, sizeof(images[i].filename));
+        }
       }
     }
   }
+}
+
+// Find images for configuration of dual drive mode.
+// The images are prefixed with "HD0" and "HD1" 
+bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
+{
+  DualDriveImage images[2];
+  findDualDriveImages(images);
+  const char *HD0_filename = images[0].filename;
+  const char *HD1_filename = images[1].filename;
+  uint64_t HD0_size = images[0].size;
+  uint64_t HD1_size = images[1].size;
+  bool found_hd0 = images[0].found;
+  bool found_hd1 = images[1].found;
 
   if (found_hd0 && found_hd1)
   {
@@ -655,6 +674,13 @@ bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
     g_ide_rigid2.set_image(&g_ide_imagefile2);
     g_ide_device2 = &g_ide_rigid2;
 
+    // The images are opened directly instead of through load_image(), so report them
+    // to the status controller for the UI.
+    g_StatusController.LoadImage(Image(HD0_filename, Image::ImageType::harddrive, HD0_size));
+    g_StatusController.LoadSecondDeviceImage(Image(HD1_filename, Image::ImageType::harddrive, HD1_size));
+
+    g_dual_main_hd = 0;
+    g_dual_second_hd = 1;
     g_isPrimary = true;
     ide_protocol_init(g_ide_device, g_ide_device2);
     return true;
@@ -670,6 +696,9 @@ bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
       g_ide_rigid2.set_image(&g_ide_imagefile2);
       g_ide_device2 = &g_ide_rigid2;
 
+      g_StatusController.LoadSecondDeviceImage(Image(HD0_filename, Image::ImageType::harddrive, HD0_size));
+      g_dual_second_hd = 0;
+
       // The "dual" device is the primary drive, normal control logic applies to the secondary drive.
       g_isPrimary = false;
       ide_protocol_init(g_ide_device2, g_ide_device);
@@ -683,6 +712,8 @@ bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
       g_ide_rigid.set_image(&g_ide_imagefile);
       g_ide_device = &g_ide_rigid;
       device = std::move(std::make_unique<zuluide::status::RigidStatus>(zuluide::status::RigidStatus::Status::NoImage));
+      g_StatusController.LoadImage(Image(HD0_filename, Image::ImageType::harddrive, HD0_size));
+      g_dual_main_hd = 0;
       g_isPrimary = true;
       ide_protocol_init(g_ide_device, nullptr); // Primary device
       return true;
@@ -700,6 +731,9 @@ bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
       g_ide_rigid2.set_image(&g_ide_imagefile2);
       g_ide_device2 = &g_ide_rigid2;
 
+      g_StatusController.LoadSecondDeviceImage(Image(HD1_filename, Image::ImageType::harddrive, HD1_size));
+      g_dual_second_hd = 1;
+
       // The "dual" device is the secondary drive, normal control logic applies to the primary drive.
       g_isPrimary = true;
       ide_protocol_init(g_ide_device, g_ide_device2);
@@ -713,6 +747,8 @@ bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
       g_ide_rigid.set_image(&g_ide_imagefile);
       g_ide_device = &g_ide_rigid;
       device = std::move(std::make_unique<zuluide::status::RigidStatus>(zuluide::status::RigidStatus::Status::NoImage));
+      g_StatusController.LoadImage(Image(HD1_filename, Image::ImageType::harddrive, HD1_size));
+      g_dual_main_hd = 1;
       g_isPrimary = false;
       ide_protocol_init(nullptr, g_ide_device); // Secondary device
       return true;
@@ -726,6 +762,89 @@ bool setupDualDrive(std::unique_ptr<zuluide::status::IDeviceStatus> &device)
 
 
 #ifdef ENABLE_DUAL_DEVICE
+// Give the IDE devices their bus positions: the main device is device 0 when g_isPrimary
+// is set and device 1 otherwise, the second device (if any) takes the other position.
+static void initDevicePositions()
+{
+  if (g_isPrimary)
+    ide_protocol_init(g_ide_device, g_ide_device2);
+  else
+    ide_protocol_init(g_ide_device2, g_ide_device);
+}
+
+// Reopen the dual drive mode images after the SD card was reinserted. The HD0/HD1 prefix
+// gives the device position: when one device uses a dual drive image and the card now
+// only has the image for the other position, for example HD1 instead of HD0, that device
+// moves to the other position and the main device to the remaining one. Otherwise each
+// device keeps its HD0/HD1 role and is only given an image with that prefix.
+// Returns true when the device positions were swapped.
+static bool reopenDualDriveImages()
+{
+  if (g_dual_main_hd < 0 && g_dual_second_hd < 0)
+    return false;
+
+  DualDriveImage images[2];
+  findDualDriveImages(images);
+
+  bool swapped = false;
+  bool one_dual_drive = (g_dual_main_hd < 0) != (g_dual_second_hd < 0);
+  int dual_hd = (g_dual_second_hd >= 0) ? g_dual_second_hd : g_dual_main_hd;
+  if (one_dual_drive && !images[dual_hd].found && images[1 - dual_hd].found)
+  {
+    int new_hd = 1 - dual_hd;
+    logmsg("-- Found a ", DUALDRIVE_IMAGE_PREFIX[new_hd], " image instead of ", DUALDRIVE_IMAGE_PREFIX[dual_hd],
+           ", the dual drive hard drive moves to device ", new_hd);
+    if (g_dual_second_hd >= 0)
+    {
+      g_dual_second_hd = new_hd;
+      g_isPrimary = (new_hd == 1);
+    }
+    else
+    {
+      g_dual_main_hd = new_hd;
+      g_isPrimary = (new_hd == 0);
+    }
+    initDevicePositions();
+    g_StatusController.SetIsPrimary(g_isPrimary);
+    swapped = true;
+  }
+
+  if (g_dual_second_hd >= 0)
+  {
+    const DualDriveImage &image = images[g_dual_second_hd];
+    if (image.found && g_ide_imagefile2.open_file(image.filename))
+    {
+      logmsg("-- Reopened dual drive image \"", image.filename, "\"");
+      g_ide_rigid2.set_image(&g_ide_imagefile2);
+      g_StatusController.LoadSecondDeviceImage(Image(image.filename, Image::ImageType::harddrive, image.size));
+    }
+    else
+    {
+      logmsg("-- Failed to reopen the dual drive hard drive, no valid ", DUALDRIVE_IMAGE_PREFIX[g_dual_second_hd], " image found");
+      blinkStatus(BLINK_ERROR_NO_IMAGES);
+    }
+  }
+
+  if (g_dual_main_hd >= 0)
+  {
+    const DualDriveImage &image = images[g_dual_main_hd];
+    if (image.found && g_ide_imagefile.open_file(image.filename))
+    {
+      logmsg("-- Reopened dual drive image \"", image.filename, "\"");
+      g_ide_rigid.set_image(&g_ide_imagefile);
+      g_StatusController.LoadImage(Image(image.filename, Image::ImageType::harddrive, image.size));
+      g_previous_controller_status = g_StatusController.GetStatus();
+    }
+    else
+    {
+      logmsg("-- Failed to reopen the dual drive hard drive, no valid ", DUALDRIVE_IMAGE_PREFIX[g_dual_main_hd], " image found");
+      blinkStatus(BLINK_ERROR_NO_IMAGES);
+    }
+  }
+
+  return swapped;
+}
+
 // Check if a dual drive image exists
 static bool hasDualDriveImagesOnly()
 {
@@ -877,10 +996,15 @@ void setupStatusController()
         ide_protocol_init(nullptr, g_ide_device); // Secondary device
   }
 
+  g_StatusController.SetHasSecondDevice(g_ide_device2 != nullptr);
+
   if (device) {
     g_StatusController.SetIsPrimary(g_isPrimary);
     g_StatusController.UpdateDeviceStatus(std::move(device));
   }
+
+  // The control board only offers images that the device can use.
+  g_ControllerImageResponsePipe.SetDriveTypeFilter(g_ide_imagefile.get_drive_type());
 
   g_StatusController.AddObserver(status_observer);
 
@@ -924,35 +1048,6 @@ void setupStatusController()
   }
 }
 
-/**
- * The device type is decided once at startup and kept when the SD card is removed
- * and reinserted, so an image that is explicitly of another type (by prefix or
- * extension) must not be loaded into the device. Images without a type, for example
- * plain .img files, can be used with any device type.
- */
-static bool imageTypeMatchesDevice(Image::ImageType image_type)
-{
-  switch (image_type)
-  {
-    case Image::ImageType::unknown:
-      return true;
-    case Image::ImageType::cdrom:
-      return g_ide_device == &g_ide_cdrom;
-    case Image::ImageType::harddrive:
-      return g_ide_device == &g_ide_rigid;
-    case Image::ImageType::removable:
-      return g_ide_device == &g_ide_removable;
-    case Image::ImageType::zip100:
-      [[fallthrough]];
-    case Image::ImageType::zip250:
-      [[fallthrough]];
-    case Image::ImageType::zip750:
-      return g_ide_device == &g_ide_zipdrive;
-    // Leave off default so we get a warning for unhandled cases
-  }
-  return false;
-}
-
 static const char *deviceTypeName()
 {
   if (g_ide_device == &g_ide_cdrom) return "CD-ROM";
@@ -971,6 +1066,14 @@ void loadFirstImage() {
   bool matching_type = false;
   bool found_file = false;
   bool success = g_ide_device->has_image();
+#ifdef ENABLE_DUAL_DEVICE
+  if (g_dual_main_hd >= 0)
+  {
+    // The main device only takes its HD0/HD1 image, reopenDualDriveImages() reports
+    // when it is missing. Do not search for another image.
+    success = true;
+  }
+#endif
   if (!success && ini_getbool("IDE", "init_with_last_used_image", 1, CONFIGFILE))
   {
     imgIterator.Reset(!quiet);
@@ -1056,12 +1159,15 @@ void loadFirstImage() {
 
   if (!success)
   {
-
+    // The device type is decided once at startup and kept when the SD card is removed
+    // and reinserted, so only images that the device can use are candidates: not an
+    // image that is explicitly of another type (by prefix, extension or as a .cue folder).
+    imgIterator.SetDriveTypeFilter(g_ide_imagefile.get_drive_type());
     imgIterator.Reset(!quiet);
     const char *prefix = g_ide_imagefile.get_prefix();
+    bool loaded = false;
     if (!imgIterator.IsEmpty())
     {
-      bool loaded = false;
       while(imgIterator.MoveNext())
       {
         // Compare by inferred drive type rather  than by an exact 4-char prefix string,
@@ -1078,12 +1184,6 @@ void loadFirstImage() {
           }
         }
 
-        if (!imageTypeMatchesDevice(imgIterator.Get().GetImageType()))
-        {
-          logmsg("-- Skipping \"", imgIterator.Get().GetFilename().c_str(), "\", not an image for the ", deviceTypeName(), " device");
-          continue;
-        }
-
         logmsg("Loading first image ", imgIterator.Get().GetFilename().c_str());
 
         loaded = true;
@@ -1093,12 +1193,12 @@ void loadFirstImage() {
         g_previous_controller_status = g_StatusController.GetStatus();
         break;
       }
+    }
 
-      if (!loaded)
-      {
-        logmsg("No valid image files found for the ", deviceTypeName(), " device");
-        blinkStatus(BLINK_ERROR_NO_IMAGES);
-      }
+    if (!loaded)
+    {
+      logmsg("No valid image files found for the ", deviceTypeName(), " device");
+      blinkStatus(BLINK_ERROR_NO_IMAGES);
     }
   }
 
@@ -1449,6 +1549,10 @@ void zuluide_main_loop(void)
             searchAndCreateImage((uint8_t*) g_ide_buffer, sizeof(g_ide_buffer));
 
             g_StatusController.SetIsCardPresent(true);
+            bool positions_swapped = false;
+#ifdef ENABLE_DUAL_DEVICE
+            positions_swapped = reopenDualDriveImages();
+#endif
             if (g_ide_device->is_removable() && ini_getbool("IDE", "no_media_on_sd_insert", 0, CONFIGFILE))
             {
                 g_ide_device->set_loaded_without_media(true);
@@ -1459,6 +1563,12 @@ void zuluide_main_loop(void)
             if (!g_ide_device->is_loaded_without_media())
             {
               loadFirstImage();
+              if (positions_swapped && g_ide_device->is_removable() && !g_ide_device->is_medium_present())
+              {
+                // Moving the devices initialized them again, as at startup a removable
+                // device without media must be put into the ejected state.
+                g_ide_device->eject_media();
+              }
               g_ide_device->sd_card_inserted();
             }
         }
@@ -1506,6 +1616,16 @@ int zuluide_console_device_count()
     if (g_ide_device2) n++;
 #endif
     return n;
+}
+
+// Drive type of the device, for listing only the images it can use
+drive_type_t zuluide_console_drive_type(int idx)
+{
+    if (idx == 0) return g_ide_imagefile.get_drive_type();
+#ifdef ENABLE_DUAL_DEVICE
+    if (idx == 1 && g_ide_device2) return DRIVE_TYPE_RIGID;
+#endif
+    return DRIVE_TYPE_UKNOWN;
 }
 
 const char *zuluide_console_device_type_name(int idx)
@@ -1637,6 +1757,7 @@ bool zuluide_console_load_next(int idx)
     }
 
     zuluide::images::ImageIterator iter;
+    iter.SetDriveTypeFilter(zuluide_console_drive_type(0));
     iter.Reset();
     if (iter.IsEmpty())
     {
