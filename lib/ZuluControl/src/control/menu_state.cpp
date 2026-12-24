@@ -27,63 +27,63 @@
 
 using namespace zuluide::control;
 
-MenuState::MenuState (MenuState::Entry value) : currentEntry(value) { }
+MenuState::MenuState (MenuState::Entry value, bool hardDrive) :
+  currentEntry(value),
+  hardDriveMenu(hardDrive) {
+  if (!IsEntryShown(currentEntry)) {
+    currentEntry = Entry::Info;
+  }
+}
 
-MenuState::MenuState (const MenuState &src) : currentEntry(src.currentEntry) { }
+MenuState::MenuState (const MenuState &src) : currentEntry(src.currentEntry), hardDriveMenu(src.hardDriveMenu) { }
 
 MenuState::Entry MenuState::GetCurrentEntry () const {
   return currentEntry;
 }
 
+bool MenuState::IsHardDriveMenu () const {
+  return hardDriveMenu;
+}
+
+bool MenuState::IsEntryShown (MenuState::Entry entry) const {
+  return !(hardDriveMenu && (entry == Entry::Eject || entry == Entry::Select));
+}
+
 MenuState& MenuState::operator=(const MenuState& src) {
   currentEntry = src.currentEntry;
+  hardDriveMenu = src.hardDriveMenu;
   return *this;
 }
 
 void MenuState::MoveToNextEntry() {
-  switch (currentEntry) {
-  case Entry::Eject: {
-    currentEntry = Entry::Back;
-    break;
-  }
-    
-  case Entry::Select: {
-    currentEntry = Entry::Eject;
-    break;
-  }
-    
-  case Entry::Info: {
-    currentEntry = Entry::Select;
-    break;
-  }
-    
-  case Entry::Back: {
-    currentEntry = Entry::Info;
-    break;
-  }
-  }
+  moveToEntry(true);
 }
 
 void MenuState::MoveToPreviousEntry() {
-  switch (currentEntry) {
-  case Entry::Eject: {
-    currentEntry = Entry::Select;
-    break;
-  }
-    
-  case Entry::Select: {
-    currentEntry = Entry::Info;
-    break;
-  }
-    
-  case Entry::Info: {
-    currentEntry = Entry::Back;
-    break;
-  }
-    
-  case Entry::Back: {
-    currentEntry = Entry::Eject;
-    break;
-  }
+  moveToEntry(false);
+}
+
+void MenuState::moveToEntry(bool next) {
+  // Step over the entries that are not shown, there are only four entries.
+  for (int i = 0; i < 4; i++) {
+    if (next) {
+      switch (currentEntry) {
+      case Entry::Eject: currentEntry = Entry::Back; break;
+      case Entry::Select: currentEntry = Entry::Eject; break;
+      case Entry::Info: currentEntry = Entry::Select; break;
+      case Entry::Back: currentEntry = Entry::Info; break;
+      }
+    } else {
+      switch (currentEntry) {
+      case Entry::Eject: currentEntry = Entry::Select; break;
+      case Entry::Select: currentEntry = Entry::Info; break;
+      case Entry::Info: currentEntry = Entry::Back; break;
+      case Entry::Back: currentEntry = Entry::Eject; break;
+      }
+    }
+
+    if (IsEntryShown(currentEntry)) {
+      return;
+    }
   }
 }

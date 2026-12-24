@@ -47,6 +47,13 @@ namespace zuluide::status {
     void AddObserver(std::function<void(const SystemStatus& current)> callback);
     void AddObserver(zuluide::queue::SafeQueue* dest);
     void LoadImage(zuluide::images::Image i);
+    /***
+        Reports the image of the second device in dual device mode. Only for status
+        reporting, loading of the second device's image is handled outside the status
+        controller.
+     **/
+    void LoadSecondDeviceImage(zuluide::images::Image i);
+    void SetHasSecondDevice(bool value);
     void EjectImage();
     void BeginUpdate();
     void EndUpdate();

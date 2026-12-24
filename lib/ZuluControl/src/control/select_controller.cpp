@@ -116,16 +116,18 @@ void SelectController::GetPreviousImageEntry() {
 
 void SelectController::SetImageEntry(const ImageResponse<select_controller_source_t>& response)
 {
-  std::unique_ptr<zuluide::images::Image> image = std::make_unique<zuluide::images::Image>(response.GetImage());
-
   if (response.GetStatus() == response_status_t::None)
   {
+    // No images to select. A None response carries no image, so it must not be read.
     state.SetCurrentImage(nullptr);
     state.SetIsShowingBack(true);
     state.SetAtStart(false);
     state.SetAtEnd(false);
+    controller->UpdateState(state);
     return;
   }
+
+  std::unique_ptr<zuluide::images::Image> image = std::make_unique<zuluide::images::Image>(response.GetImage());
 
   switch(response.GetRequest().GetType())
   {

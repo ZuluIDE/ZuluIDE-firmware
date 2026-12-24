@@ -42,6 +42,11 @@ void MenuController::MoveToPreviousEntry() {
 }
 
 void MenuController::ChangeToSelectedEntry() {
+  if (!state.IsEntryShown(state.GetCurrentEntry())) {
+    controller->SetMode(Mode::Status);
+    return;
+  }
+
   switch (state.GetCurrentEntry()) {
   case MenuState::Entry::Eject: {
     if (statusController->IsPreventRemovable())
@@ -69,6 +74,7 @@ void MenuController::ChangeToSelectedEntry() {
 }
 
 DisplayState MenuController::Reset() {
-  state = MenuState();
+  // Hard drive images cannot be ejected or changed.
+  state = MenuState(MenuState::Entry::Eject, controller->GetCurrentStatus().IsHardDriveOnly());
   return DisplayState(state);
 }

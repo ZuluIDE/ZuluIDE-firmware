@@ -105,6 +105,16 @@ void StatusController::LoadImage(zuluide::images::Image i) {
   notifyObservers();
 }
 
+void StatusController::LoadSecondDeviceImage(zuluide::images::Image i) {
+  status.SetSecondDeviceImage(std::make_unique<zuluide::images::Image>(i));
+  notifyObservers();
+}
+
+void StatusController::SetHasSecondDevice(bool value) {
+  status.SetHasSecondDevice(value);
+  notifyObservers();
+}
+
 void StatusController::LoadImageSafe(zuluide::images::Image i) {
   UpdateAction* actionToExecute = new UpdateAction();
   actionToExecute->ToLoad = std::make_unique<zuluide::images::Image>(i);
@@ -146,6 +156,7 @@ void StatusController::SetIsCardPresent(bool value) {
   status.SetIsCardPresent(value);
   if (!value) {
     status.SetLoadedImage(nullptr);
+    status.SetSecondDeviceImage(nullptr);
   }
   
   notifyObservers();

@@ -53,6 +53,7 @@ static bool log_buffer_is_empty()
 // -----------------------------------------------------------------------
 extern int        zuluide_console_device_count();
 extern const char *zuluide_console_device_type_name(int dev_idx);
+extern drive_type_t zuluide_console_drive_type(int dev_idx);
 extern bool       zuluide_console_is_removable(int dev_idx);
 extern bool       zuluide_console_get_image(int dev_idx, char *buf, size_t buflen);
 extern void       zuluide_console_load_image(int dev_idx, const char *path);
@@ -244,6 +245,7 @@ static int show_image_selection_list()
     serial_println("  ------------------------------------------------");
 
     zuluide::images::ImageIterator iter;
+    iter.SetDriveTypeFilter(zuluide_console_drive_type(0));
     int count = 0;
 
     while (iter.MoveNext())
@@ -283,6 +285,7 @@ static int show_image_selection_list()
 static bool get_path_by_index(int idx_1based, char *path, size_t pathlen)
 {
     zuluide::images::ImageIterator iter;
+    iter.SetDriveTypeFilter(zuluide_console_drive_type(0));
     bool found = false;
     int i = 0;
 

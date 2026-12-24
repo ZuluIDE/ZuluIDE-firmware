@@ -150,6 +150,8 @@ void IDEZipDrive::button_eject_media()
 void IDEZipDrive::insert_media(IDEImage *image)
 {
     zuluide::images::ImageIterator img_iterator;
+    // Only images that this device type can use, see Image::IsCompatibleWithDriveType()
+    img_iterator.SetDriveTypeFilter(g_ide_imagefile.get_drive_type());
     char filename[MAX_FILE_PATH+1];
 
     img_iterator.Reset();
