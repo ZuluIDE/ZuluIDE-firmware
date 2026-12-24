@@ -924,6 +924,44 @@ void setupStatusController()
   }
 }
 
+/**
+ * The device type is decided once at startup and kept when the SD card is removed
+ * and reinserted, so an image that is explicitly of another type (by prefix or
+ * extension) must not be loaded into the device. Images without a type, for example
+ * plain .img files, can be used with any device type.
+ */
+static bool imageTypeMatchesDevice(Image::ImageType image_type)
+{
+  switch (image_type)
+  {
+    case Image::ImageType::unknown:
+      return true;
+    case Image::ImageType::cdrom:
+      return g_ide_device == &g_ide_cdrom;
+    case Image::ImageType::harddrive:
+      return g_ide_device == &g_ide_rigid;
+    case Image::ImageType::removable:
+      return g_ide_device == &g_ide_removable;
+    case Image::ImageType::zip100:
+      [[fallthrough]];
+    case Image::ImageType::zip250:
+      [[fallthrough]];
+    case Image::ImageType::zip750:
+      return g_ide_device == &g_ide_zipdrive;
+    // Leave off default so we get a warning for unhandled cases
+  }
+  return false;
+}
+
+static const char *deviceTypeName()
+{
+  if (g_ide_device == &g_ide_cdrom) return "CD-ROM";
+  if (g_ide_device == &g_ide_rigid) return "hard drive";
+  if (g_ide_device == &g_ide_removable) return "removable";
+  if (g_ide_device == &g_ide_zipdrive) return "Zip";
+  return "unknown";
+}
+
 void loadFirstImage() {
   if (!g_sdcard_present) return;
   
@@ -1023,6 +1061,7 @@ void loadFirstImage() {
     const char *prefix = g_ide_imagefile.get_prefix();
     if (!imgIterator.IsEmpty())
     {
+      bool loaded = false;
       while(imgIterator.MoveNext())
       {
         // Compare by inferred drive type rather  than by an exact 4-char prefix string,
@@ -1038,8 +1077,16 @@ void loadFirstImage() {
             continue;
           }
         }
+
+        if (!imageTypeMatchesDevice(imgIterator.Get().GetImageType()))
+        {
+          logmsg("-- Skipping \"", imgIterator.Get().GetFilename().c_str(), "\", not an image for the ", deviceTypeName(), " device");
+          continue;
+        }
+
         logmsg("Loading first image ", imgIterator.Get().GetFilename().c_str());
 
+        loaded = true;
         g_loadedFirstImage = true;
         load_image(imgIterator.Get(), false);
         g_StatusController.LoadImage(imgIterator.Get());
@@ -1047,9 +1094,9 @@ void loadFirstImage() {
         break;
       }
 
-      if (!g_loadedFirstImage)
+      if (!loaded)
       {
-        logmsg("No valid image files found");
+        logmsg("No valid image files found for the ", deviceTypeName(), " device");
         blinkStatus(BLINK_ERROR_NO_IMAGES);
       }
     }
