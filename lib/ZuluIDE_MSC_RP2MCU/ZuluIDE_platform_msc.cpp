@@ -34,6 +34,9 @@
 #include "ZuluIDE_log.h"
 #include "ZuluIDE_msc.h"
 #include <USB.h>
+// Empty header: including it makes the build link the framework's real TinyUSB
+// MSC driver. Without it, weak do-nothing mscd_*() stubs are linked silently.
+#include <tusb-msc.h>
 #include <class/msc/msc.h>
 #include <class/msc/msc_device.h>
 
